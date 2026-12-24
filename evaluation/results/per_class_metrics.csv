@@ -1,0 +1,6 @@
+class,support,precision,recall,f1
+alert,332,1.0,0.904,0.949
+drowsy,312,0.907,1.0,0.951
+accuracy,644,,,0.95
+macro avg,644,0.953,0.952,0.95
+weighted avg,644,0.955,0.95,0.95

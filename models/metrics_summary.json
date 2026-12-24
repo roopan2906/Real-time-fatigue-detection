@@ -1,0 +1,447 @@
+{
+  "dataset": {
+    "path": "/home/user/Real-time-fatigue-detection/data/labels/features.csv",
+    "rows": 2020,
+    "rows_in_csv": 2166,
+    "ambiguous_windows_excluded": 146,
+    "labelling_rule": "label = 1 if the window's drowsy share >= 0.60, 0 if <= 0.40, otherwise the window is excluded",
+    "include_ambiguous": false,
+    "n_features": 8,
+    "features": [
+      "ear",
+      "ear_min",
+      "blink_rate",
+      "perclos",
+      "pitch",
+      "yaw",
+      "mar",
+      "roll"
+    ],
+    "positive_label": "drowsy",
+    "drowsy_rows": 877,
+    "alert_rows": 1143,
+    "drowsy_share": 0.4342,
+    "subjects": [
+      "subject1",
+      "subject2",
+      "subject3",
+      "synth1",
+      "synth2",
+      "synth3",
+      "synth4",
+      "synth5",
+      "synth6"
+    ],
+    "sources": [
+      "simulated",
+      "video"
+    ],
+    "rows_by_source": {
+      "simulated": 977,
+      "video": 1043
+    },
+    "scale_pos_weight": 1.3033
+  },
+  "holdout": {
+    "strategy": "subject-wise (no subject appears in train and test)",
+    "test_subjects": [
+      "subject1",
+      "synth5"
+    ],
+    "train_rows": 1376,
+    "test_rows": 644,
+    "test_drowsy_share": 0.4845,
+    "test_sources": [
+      "simulated",
+      "video"
+    ],
+    "operating_threshold": 0.52,
+    "metrics": {
+      "accuracy": 0.9503105590062112,
+      "precision": 0.907,
+      "recall": 1.0,
+      "f1": 0.9512,
+      "confusion": {
+        "tn": 300,
+        "fp": 32,
+        "fn": 0,
+        "tp": 312
+      },
+      "roc_auc": 0.9998,
+      "log_loss": 0.1081
+    },
+    "by_source": {
+      "simulated": {
+        "accuracy": 0.9819,
+        "precision": 0.9231,
+        "recall": 1.0,
+        "f1": 0.96,
+        "confusion": {
+          "tn": 127,
+          "fp": 3,
+          "fn": 0,
+          "tp": 36
+        },
+        "roc_auc": 1.0,
+        "log_loss": 0.0552,
+        "rows": 166
+      },
+      "video": {
+        "accuracy": 0.9393,
+        "precision": 0.9049,
+        "recall": 1.0,
+        "f1": 0.9501,
+        "confusion": {
+          "tn": 173,
+          "fp": 29,
+          "fn": 0,
+          "tp": 276
+        },
+        "roc_auc": 0.9997,
+        "log_loss": 0.1265,
+        "rows": 478
+      }
+    },
+    "stress_metrics_all_windows": {
+      "accuracy": 0.9231,
+      "precision": 0.8634,
+      "recall": 1.0,
+      "f1": 0.9267,
+      "confusion": {
+        "tn": 301,
+        "fp": 53,
+        "fn": 0,
+        "tp": 335
+      },
+      "roc_auc": 0.9946,
+      "log_loss": 0.2489,
+      "rows": 689
+    },
+    "note_stress": "same model and threshold, but including label-ambiguous transition windows (this is the number a live stream actually experiences)"
+  },
+  "search": {
+    "n_iter": 14,
+    "cv_folds": 3,
+    "strategy": "randomised, subject-aware StratifiedGroupKFold, scoring=roc_auc",
+    "best_params": {
+      "num_leaves": 15,
+      "learning_rate": 0.1,
+      "n_estimators": 300,
+      "min_child_samples": 20,
+      "subsample": 0.9,
+      "colsample_bytree": 1.0,
+      "scale_pos_weight": 1.4353982300884955
+    },
+    "best_cv_roc_auc": 0.9727,
+    "trials": [
+      {
+        "iter": 0,
+        "num_leaves": 15,
+        "learning_rate": 0.1,
+        "n_estimators": 300,
+        "min_child_samples": 20,
+        "subsample": 0.9,
+        "colsample_bytree": 1.0,
+        "scale_pos_weight": 1.4353982300884955,
+        "cv_roc_auc": 0.9727,
+        "cv_f1": 0.9011
+      },
+      {
+        "iter": 1,
+        "num_leaves": 15,
+        "learning_rate": 0.1,
+        "n_estimators": 150,
+        "min_child_samples": 10,
+        "subsample": 0.9,
+        "colsample_bytree": 1.0,
+        "scale_pos_weight": 1.4353982300884955,
+        "cv_roc_auc": 0.9727,
+        "cv_f1": 0.9011
+      },
+      {
+        "iter": 2,
+        "num_leaves": 63,
+        "learning_rate": 0.1,
+        "n_estimators": 500,
+        "min_child_samples": 40,
+        "subsample": 0.9,
+        "colsample_bytree": 0.7,
+        "scale_pos_weight": 1.4353982300884955,
+        "cv_roc_auc": 0.9727,
+        "cv_f1": 0.9011
+      },
+      {
+        "iter": 3,
+        "num_leaves": 63,
+        "learning_rate": 0.06,
+        "n_estimators": 300,
+        "min_child_samples": 20,
+        "subsample": 0.8,
+        "colsample_bytree": 1.0,
+        "scale_pos_weight": 1.4353982300884955,
+        "cv_roc_auc": 0.9727,
+        "cv_f1": 0.9011
+      },
+      {
+        "iter": 4,
+        "num_leaves": 63,
+        "learning_rate": 0.06,
+        "n_estimators": 300,
+        "min_child_samples": 40,
+        "subsample": 0.9,
+        "colsample_bytree": 0.9,
+        "scale_pos_weight": 1.4353982300884955,
+        "cv_roc_auc": 0.9727,
+        "cv_f1": 0.9011
+      },
+      {
+        "iter": 5,
+        "num_leaves": 31,
+        "learning_rate": 0.03,
+        "n_estimators": 150,
+        "min_child_samples": 20,
+        "subsample": 1.0,
+        "colsample_bytree": 0.7,
+        "scale_pos_weight": 1.4353982300884955,
+        "cv_roc_auc": 0.9727,
+        "cv_f1": 0.9011
+      },
+      {
+        "iter": 6,
+        "num_leaves": 63,
+        "learning_rate": 0.1,
+        "n_estimators": 150,
+        "min_child_samples": 20,
+        "subsample": 0.8,
+        "colsample_bytree": 1.0,
+        "scale_pos_weight": 1.4353982300884955,
+        "cv_roc_auc": 0.9727,
+        "cv_f1": 0.9011
+      },
+      {
+        "iter": 7,
+        "num_leaves": 63,
+        "learning_rate": 0.06,
+        "n_estimators": 150,
+        "min_child_samples": 40,
+        "subsample": 0.9,
+        "colsample_bytree": 1.0,
+        "scale_pos_weight": 1.4353982300884955,
+        "cv_roc_auc": 0.9727,
+        "cv_f1": 0.9011
+      },
+      {
+        "iter": 8,
+        "num_leaves": 63,
+        "learning_rate": 0.1,
+        "n_estimators": 500,
+        "min_child_samples": 10,
+        "subsample": 0.9,
+        "colsample_bytree": 0.9,
+        "scale_pos_weight": 1.4353982300884955,
+        "cv_roc_auc": 0.9727,
+        "cv_f1": 0.9011
+      },
+      {
+        "iter": 9,
+        "num_leaves": 31,
+        "learning_rate": 0.03,
+        "n_estimators": 300,
+        "min_child_samples": 10,
+        "subsample": 1.0,
+        "colsample_bytree": 1.0,
+        "scale_pos_weight": 1.4353982300884955,
+        "cv_roc_auc": 0.9727,
+        "cv_f1": 0.9011
+      },
+      {
+        "iter": 10,
+        "num_leaves": 63,
+        "learning_rate": 0.1,
+        "n_estimators": 300,
+        "min_child_samples": 40,
+        "subsample": 0.9,
+        "colsample_bytree": 0.7,
+        "scale_pos_weight": 1.4353982300884955,
+        "cv_roc_auc": 0.9727,
+        "cv_f1": 0.9011
+      },
+      {
+        "iter": 11,
+        "num_leaves": 63,
+        "learning_rate": 0.06,
+        "n_estimators": 150,
+        "min_child_samples": 20,
+        "subsample": 1.0,
+        "colsample_bytree": 0.7,
+        "scale_pos_weight": 1.4353982300884955,
+        "cv_roc_auc": 0.9727,
+        "cv_f1": 0.9011
+      },
+      {
+        "iter": 12,
+        "num_leaves": 31,
+        "learning_rate": 0.03,
+        "n_estimators": 500,
+        "min_child_samples": 20,
+        "subsample": 0.8,
+        "colsample_bytree": 0.7,
+        "scale_pos_weight": 1.4353982300884955,
+        "cv_roc_auc": 0.9727,
+        "cv_f1": 0.9011
+      },
+      {
+        "iter": 13,
+        "num_leaves": 31,
+        "learning_rate": 0.1,
+        "n_estimators": 500,
+        "min_child_samples": 20,
+        "subsample": 0.8,
+        "colsample_bytree": 1.0,
+        "scale_pos_weight": 1.4353982300884955,
+        "cv_roc_auc": 0.9727,
+        "cv_f1": 0.9011
+      }
+    ]
+  },
+  "cv": {
+    "accuracy": {
+      "mean": 0.9044305034519621,
+      "std": 0.10360389727152469
+    },
+    "precision": {
+      "mean": 0.9326535288406067,
+      "std": 0.03075110217421205
+    },
+    "recall": {
+      "mean": 0.8684984592837548,
+      "std": 0.18039718779105315
+    },
+    "f1": {
+      "mean": 0.8849158470150913,
+      "std": 0.1068622430615883
+    },
+    "roc_auc": {
+      "mean": 0.976677569740929,
+      "std": 0.03250703099921829
+    },
+    "log_loss": {
+      "mean": 0.4077934587161117,
+      "std": 0.5806804602882425
+    },
+    "best_threshold": {
+      "mean": 0.5199999999999999,
+      "std": 0.19646882704388494
+    }
+  },
+  "baseline_threshold_rule": {
+    "description": "drowsy if ear < 0.2 or ear_min < 0.18",
+    "metrics": {
+      "accuracy": 0.5202,
+      "precision": 0.5024,
+      "recall": 1.0,
+      "f1": 0.6688,
+      "confusion": {
+        "tn": 23,
+        "fp": 309,
+        "fn": 0,
+        "tp": 312
+      },
+      "roc_auc": 0.5346,
+      "log_loss": 6.6289
+    },
+    "delta_f1": 0.2824,
+    "delta_roc_auc": 0.4651,
+    "stress_delta_f1": 0.2579
+  },
+  "ablation": {
+    "ear_only": {
+      "accuracy": 0.6196,
+      "precision": 0.6573,
+      "recall": 0.4487,
+      "f1": 0.5333,
+      "roc_auc": 0.7683,
+      "log_loss": 0.6239
+    },
+    "no_temporal": {
+      "accuracy": 0.663,
+      "precision": 0.7714,
+      "recall": 0.4327,
+      "f1": 0.5544,
+      "roc_auc": 0.8157,
+      "log_loss": 0.7549
+    }
+  },
+  "feature_importance_gain": {
+    "perclos": 0.7254,
+    "ear": 0.1042,
+    "ear_min": 0.0499,
+    "mar": 0.034,
+    "pitch": 0.0277,
+    "blink_rate": 0.0251,
+    "yaw": 0.0205,
+    "roll": 0.0132
+  },
+  "training": {
+    "algorithm": "LightGBM binary (log-loss) + median imputation + StandardScaler",
+    "params": {
+      "scale_pos_weight": 1.4353982300884955,
+      "num_leaves": 15,
+      "learning_rate": 0.1,
+      "n_estimators": 300,
+      "min_child_samples": 20,
+      "subsample": 0.9,
+      "colsample_bytree": 1.0
+    },
+    "random_state": 42,
+    "seconds": 6.27,
+    "window_seconds": 6.0,
+    "pose_method": "geometric"
+  },
+  "artifacts": {
+    "classifier": "fatigue_lgbm.pkl",
+    "preprocessor": "scaler.pkl",
+    "note": "fatigue_lgbm.pkl is the complete pipeline (imputer+scaler+LGBM); scaler.pkl is the preprocessing-only sub-pipeline for reuse."
+  },
+  "evaluation": {
+    "model_benchmark": {
+      "frames": 2000,
+      "mean_ms": 1.673,
+      "median_ms": 1.665,
+      "p95_ms": 1.987,
+      "p99_ms": 2.338,
+      "amortised_ms": 1.717,
+      "fps_model_only": 600.6
+    },
+    "pipeline_benchmark": {
+      "video": "data/videos/demo_clip.mp4",
+      "frames": 360,
+      "faces": 360,
+      "mean_ms": 12.93,
+      "median_ms": 12.45,
+      "p95_ms": 15.68,
+      "fps_sustained": 80.3
+    },
+    "failures": {
+      "false_positives": {
+        "count": 32,
+        "mean_perclos": 0.283,
+        "mean_ear": 0.798,
+        "mean_blink_rate": 10.63,
+        "mean_confidence": 0.765,
+        "share_ambiguous_windows": 0.594,
+        "dominant_source": "video"
+      },
+      "false_negatives": {
+        "count": 0,
+        "note": "none - no false negatives errors"
+      },
+      "correct_but_unconfident": 5
+    },
+    "threshold": 0.52,
+    "holdout_subjects": [
+      "subject1",
+      "synth5"
+    ]
+  }
+}

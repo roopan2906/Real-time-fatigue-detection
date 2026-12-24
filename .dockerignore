@@ -1,0 +1,34 @@
+# Keep the build context small: the images need src/, api/, app/, models/,
+# data/labels/, data/videos/demo_clip*, data/images/, evaluation/.
+.git
+.gitignore
+.github
+.venv
+venv
+env
+__pycache__
+**/__pycache__
+*.pyc
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.ipynb_checkpoints
+notebooks
+tests
+reports
+docs
+data/videos/*
+!data/videos/demo_clip.mp4
+!data/videos/demo_clip_schedule.csv
+data/raw
+data/events.db*
+data/events.jsonl
+evaluation/results/*.png
+*.md
+!README.md
+.env
+.env.local
+Dockerfile
+docker-compose.yml
+api/Dockerfile
+app/Dockerfile

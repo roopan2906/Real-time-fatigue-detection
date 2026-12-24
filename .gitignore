@@ -1,0 +1,64 @@
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# ---- Virtualenvs ----
+.venv/
+venv/
+env/
+
+# ---- Secrets / local config ----
+.env
+.env.local
+*.pem
+
+# ---- Data & model artifacts (regenerate with python src/train.py) ----
+data/videos/*
+!data/videos/.gitkeep
+!data/videos/demo_clip.mp4
+!data/videos/demo_clip_schedule.csv
+# portrait keyframes used by src/video_synth.py (small, kept for reproducibility)
+data/images/*.png
+data/raw/*
+!data/raw/.gitkeep
+models/*.pkl
+models/*.joblib
+models/*.txt
+!models/metrics_summary.json
+data/labels/*
+!data/labels/features.csv
+
+# ---- Notebooks / tooling caches ----
+.ipynb_checkpoints/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# ---- Editor / OS ----
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# ---- Logs ----
+*.log
+logs/
+
+# ---- Runtime state / scratch ----
+data/events.db
+data/events.db-*
+reports/screenshots/*
+!reports/screenshots/.gitkeep
+!reports/screenshots/annotated_landmarks.jpg
+# image_search download staging: byte-identical copies of data/images/*.jpg,
+# kept out of the tree so the repo has exactly one copy of each face image.
+image-search/
