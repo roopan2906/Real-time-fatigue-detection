@@ -142,19 +142,25 @@ def load_keyframes(subject: str, size: int = 640) -> Keyframes:
     return Keyframes(subject=subject, **imgs)
 
 
+#: minimum seconds a fatigue state persists. A 6 s detection window needs episodes
+#: clearly longer than the window, otherwise most windows straddle a transition and
+#: carry no decidable label (see config.label_clear_fraction).
+MIN_EPISODE_S = 9.0
+
+
 def default_schedule(duration: float, seed: int = 7) -> list[Segment]:
-    """Alternating alert / drowsy blocks so both classes and transitions appear."""
+    """Alternating alert / drowsy / asleep blocks, each long enough to be labelled."""
     rng = np.random.default_rng(seed)
     segs: list[Segment] = []
     t = 0.0
     state = "alert"
     while t < duration:
         if state == "alert":
-            d = float(rng.uniform(4.0, 7.0))
+            d = float(rng.uniform(9.0, 14.0))
         elif state == "drowsy":
-            d = float(rng.uniform(6.0, 9.0))
+            d = float(rng.uniform(12.0, 20.0))
         else:
-            d = float(rng.uniform(2.0, 4.0))
+            d = float(rng.uniform(5.0, 9.0))
         segs.append(Segment(state, min(d, duration - t + d)))
         t += d
         # alert -> drowsy -> asleep -> drowsy -> alert ... (fatigue builds and recovers)
@@ -164,14 +170,19 @@ def default_schedule(duration: float, seed: int = 7) -> list[Segment]:
 
 
 def balanced_schedule(duration: float, alert_fraction: float = 0.5, seed: int = 7) -> list[Segment]:
-    """Alternating alert / drowsy(+asleep) blocks sized to hit a target balance."""
+    """Cycles sized to hit a target alert share while staying label-decidable.
+
+    Each cycle is ~24 s (alert block + drowsy block + a short asleep block), so a 6 s
+    window inside a block is unambiguous; only the ~6 s around each boundary is not.
+    """
     rng = np.random.default_rng(seed)
     segs: list[Segment] = []
     t = 0.0
     while t < duration:
-        a = float(rng.uniform(0.8, 1.2)) * alert_fraction
-        d = float(rng.uniform(0.8, 1.2)) * (1.0 - alert_fraction) * 0.72
-        z = float(rng.uniform(0.8, 1.2)) * (1.0 - alert_fraction) * 0.28
+        cycle = float(rng.uniform(20.0, 28.0))
+        a = max(MIN_EPISODE_S, cycle * alert_fraction)
+        d = max(MIN_EPISODE_S * 0.8, cycle * (1.0 - alert_fraction) * 0.72)
+        z = float(rng.uniform(5.0, 9.0))
         for state, dur in (("alert", a), ("drowsy", d), ("asleep", z)):
             segs.append(Segment(state, dur))
             t += dur
@@ -270,6 +281,7 @@ def render_clip(
                 "blink": int(blink_active and in_blink),
                 "roll_deg": round(roll, 4),
                 "drop_px": round(drop, 4),
+                "subject": subject,
             }
         )
         blink_active = in_blink

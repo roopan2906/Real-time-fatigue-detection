@@ -136,10 +136,26 @@ class Settings:
     ear_closed_threshold: float = field(default_factory=lambda: _env_float("EAR_CLOSED_THRESHOLD", 0.20))
     #: EAR above this = eye definitively open (hysteresis for blink detection).
     ear_open_threshold: float = field(default_factory=lambda: _env_float("EAR_OPEN_THRESHOLD", 0.26))
+    # -- session self-calibration ------------------------------------------- #
+    #: The model vector uses **REAR** = EAR / (this subject's open-eye baseline), so
+    #: absolute eyelid geometry cancels out.  REAR ~1.0 open, ~0.35 fully closed.
+    rear_closed_threshold: float = field(default_factory=lambda: _env_float("REAR_CLOSED_THRESHOLD", 0.65))
+    rear_open_threshold: float = field(default_factory=lambda: _env_float("REAR_OPEN_THRESHOLD", 0.78))
+    #: quantile of the session's EAR history taken as the "open eye" baseline
+    ear_baseline_quantile: float = field(default_factory=lambda: _env_float("EAR_BASELINE_QUANTILE", 0.8))
+    #: quantile of the session's pitch history taken as the "upright" baseline
+    pitch_baseline_quantile: float = field(default_factory=lambda: _env_float("PITCH_BASELINE_QUANTILE", 0.25))
+    #: how often (s) the baselines are resampled from the session history
+    baseline_sample_seconds: float = field(default_factory=lambda: _env_float("BASELINE_SAMPLE_SECONDS", 0.2))
+    #: minimum seconds of history before the baseline is trusted
+    baseline_min_seconds: float = field(default_factory=lambda: _env_float("BASELINE_MIN_SECONDS", 1.5))
     #: EMA smoothing factor for per-frame features (higher = snappier, noisier).
     ema_alpha: float = field(default_factory=lambda: _env_float("EMA_ALPHA", 0.35))
     #: normalise geometric features by inter-ocular distance so risk is
     #: invariant to camera distance / face scale.
+    #: a temporal window is only *decidable* when its drowsy share is >= this or
+    #: <= 1-this; windows straddling an alert->drowsy transition have no ground truth.
+    label_clear_fraction: float = field(default_factory=lambda: _env_float("LABEL_CLEAR_FRACTION", 0.6))
     normalise_by_ipd: bool = field(default_factory=lambda: _env_str("NORMALISE_IPD", "1") == "1")
     clahe_preprocess: bool = field(default_factory=lambda: _env_str("CLAHE_PREPROCESS", "1") == "1")
     #: canonical head-pose estimator used for the model vector. "geometric" needs

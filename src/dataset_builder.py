@@ -57,12 +57,19 @@ log = get_logger("aura.dataset")
 
 COLUMNS = [
     "subject",
+    "session",
     "source",
     "window_start",
     "window_end",
     "n_frames",
     *FEATURES.names,
+    # diagnostics (not model inputs): pre-calibration values + session baselines
+    "ear_raw",
+    "pitch_raw",
+    "ear_baseline",
+    "pitch_baseline",
     "drowsy_fraction",
+    "decidable",
     "label",
 ]
 
@@ -279,12 +286,19 @@ def build_rows(
     *,
     subject: str,
     source: str,
+    session: str | None = None,
     fps: float | None = None,
     window_seconds: float | None = None,
     stride_seconds: float | None = None,
     tracker: TemporalFeatureTracker | None = None,
+    clear_fraction: float = SETTINGS.label_clear_fraction,
 ) -> list[dict]:
-    """Consume ``(t, state, landmarks)`` and emit one labelled row per window."""
+    """Consume ``(t, state, landmarks)`` and emit one labelled row per window.
+
+    A window is ``decidable`` only when it is >= ``clear_fraction`` in one state or
+    <= ``1 - clear_fraction``: windows straddling an alert->drowsy transition have no
+    well-defined ground truth (see README "Labelling protocol").
+    """
     fps = fps or SETTINGS.fps
     window_seconds = window_seconds or SETTINGS.window_seconds
     stride_seconds = stride_seconds or 1.0 / fps * 5  # 5-frame stride (~0.2 s @25fps)
@@ -306,12 +320,15 @@ def build_rows(
                 rows.append(
                     {
                         "subject": subject,
+                        "session": session or f"{subject}-{source}",
                         "source": source,
                         "window_start": round(t - window_seconds, 4),
                         "window_end": round(t, 4),
                         "n_frames": len(buf),
                         **FEATURES.to_dict(vec),
+                        **{k: v for k, v in tracker.diagnostics().items() if k in ("ear_raw", "pitch_raw", "ear_baseline", "pitch_baseline")},
                         "drowsy_fraction": round(dfrac, 4),
+                        "decidable": int(dfrac >= clear_fraction or dfrac <= 1.0 - clear_fraction),
                         "label": int(dfrac >= 0.5),
                     }
                 )
@@ -476,10 +493,16 @@ def report_balance(df, title: str = "class balance") -> dict:
         "sources": sorted(df["source"].unique().tolist()) if "source" in df else [],
     }
     print(f"--- {title} ---")
-    print(f"rows              : {out['rows']}")
+    if "decidable" in df:
+        out["decidable"] = int(df["decidable"].sum())
+        out["ambiguous_dropped"] = int(len(df) - df["decidable"].sum())
+    print(f"rows              : {out['rows']}"
+          + (f"   (decidable {out.get('decidable', 'n/a')}, ambiguous {out.get('ambiguous_dropped', 'n/a')})"))
     print(f"alert (0)         : {out['alert']}")
     print(f"drowsy (1)        : {out['drowsy']}  ({out['drowsy_share'] * 100:.1f}%)")
     print(f"subjects          : {', '.join(map(str, out['subjects']))}")
+    if "session" in df:
+        print(f"sessions          : {df['session'].nunique()}")
     print(f"sources           : {', '.join(map(str, out['sources']))}")
     for c in FEATURES.names:
         if c in df:
@@ -498,7 +521,7 @@ def save_rows(rows: Sequence[dict], out_csv: Path, *, append: bool = False) -> P
         old = pd.read_csv(out_csv)
         df = pd.concat([old, df], ignore_index=True)
         # de-duplicate identical windows (guards against re-running the same source)
-        df = df.drop_duplicates(subset=["subject", "source", "window_end"], keep="last")
+        df = df.drop_duplicates(subset=["subject", "source", "session", "window_end"], keep="last")
     df.to_csv(out_csv, index=False)
     print(f"wrote {len(df)} rows -> {out_csv}")
     return out_csv
@@ -514,6 +537,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", default=str(LABELS_DIR / "features.csv"))
     ap.add_argument("--append", action="store_true", help="append to an existing CSV")
     ap.add_argument("--subject", default="subject1")
+    ap.add_argument("--session", default=None, help="recording id (defaults to <subject>-<source>)")
     ap.add_argument("--fps", type=float, default=SETTINGS.fps)
     ap.add_argument("--window-seconds", type=float, default=SETTINGS.window_seconds)
     ap.add_argument("--stride-seconds", type=float, default=0.2)
@@ -529,6 +553,12 @@ def main(argv: list[str] | None = None) -> int:
     src.add_argument("--webcam", type=int, default=None, help="webcam index for live labelling")
     src.add_argument("--seconds", type=float, default=60.0)
     src.add_argument("--max-frames", type=int, default=None)
+    src.add_argument(
+        "--clear-fraction",
+        type=float,
+        default=SETTINGS.label_clear_fraction,
+        help="window drowsy-share needed outside the ambiguous band to be `decidable`",
+    )
     src.add_argument("--all", action="store_true", help="simulate + every labelled clip in data/videos")
     args = ap.parse_args(argv)
 
@@ -537,19 +567,23 @@ def main(argv: list[str] | None = None) -> int:
         rows = build_rows(
             frames_from_webcam(args.webcam, subject=args.subject, seconds=args.seconds),
             subject=args.subject,
+            session=args.session,
             source="webcam",
             fps=args.fps,
             window_seconds=args.window_seconds,
             stride_seconds=args.stride_seconds,
+            clear_fraction=args.clear_fraction,
         )
     elif args.images:
         rows = build_rows(
             frames_from_images(Path(args.images), subject=args.subject, label=args.label or 0),
             subject=args.subject,
+            session=args.session,
             source="images",
             fps=args.fps,
             window_seconds=args.window_seconds,
             stride_seconds=max(args.stride_seconds, 1.0),
+            clear_fraction=args.clear_fraction,
         )
     elif args.video:
         rows = build_rows(
@@ -562,10 +596,12 @@ def main(argv: list[str] | None = None) -> int:
                 max_frames=args.max_frames,
             ),
             subject=args.subject,
+            session=args.session or Path(args.video).stem,
             source="video",
             fps=args.fps,
             window_seconds=args.window_seconds,
             stride_seconds=args.stride_seconds,
+            clear_fraction=args.clear_fraction,
         )
     elif args.simulate or args.all:
         per_subject = max(150.0, args.minutes * 60.0 / max(1, args.subjects))
@@ -582,10 +618,12 @@ def main(argv: list[str] | None = None) -> int:
             part = build_rows(
                 sess.frames(),
                 subject=sess.subject,
+                session=args.session or f"{sess.subject}-sim",
                 source="simulated",
                 fps=args.fps,
                 window_seconds=args.window_seconds,
                 stride_seconds=args.stride_seconds,
+                clear_fraction=args.clear_fraction,
             )
             rows.extend(part)
             print(f"  {sess.subject}: {len(part)} windows ({per_subject:.0f}s session)")
@@ -599,10 +637,12 @@ def main(argv: list[str] | None = None) -> int:
                 part = build_rows(
                     frames_from_video(clip, subject=subj, schedule=sched, fps=args.fps),
                     subject=subj,
+                    session=clip.stem,
                     source="video",
                     fps=args.fps,
                     window_seconds=args.window_seconds,
                     stride_seconds=args.stride_seconds,
+                    clear_fraction=args.clear_fraction,
                 )
                 rows.extend(part)
                 print(f"  {clip.name}: {len(part)} windows")

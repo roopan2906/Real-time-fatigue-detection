@@ -514,10 +514,22 @@ def compute_frame_features(
 class TemporalFeatureTracker:
     """Rolling-window state machine that converts a frame stream into vectors.
 
-    The window holds ``window_seconds`` of (t, ear, mar, pitch, yaw, roll) and
-    is used for PERCLOS + blink-rate + ``ear_min``; the scalar features are
-    additionally EMA-smoothed across the whole session so the reported value
-    does not flap between adjacent frames.
+    The window holds ``window_seconds`` of smoothed features and is used for
+    PERCLOS + blink-rate + ``ear_min``; scalars are additionally EMA-smoothed
+    across the whole session so the reported value does not flap between frames.
+
+    **Session self-calibration.**  Everyone's eyelids are different shapes, so the
+    absolute EAR of a "wide open" eye ranges roughly 0.25-0.40 across people — which
+    would make a fixed threshold person-dependent.  The tracker therefore maintains a
+    running baseline (the ``ear_baseline_quantile`` quantile of everything this session
+    has seen, resampled every ``baseline_sample_seconds``) and the model vector uses
+
+    * ``ear`` = REAR = smoothed EAR / open-eye baseline      (~1.0 open, ~0.35 shut)
+    * ``pitch`` = pitch - upright-pitch baseline             (0 = this person's neutral)
+
+    The raw values stay available through :meth:`diagnostics` for logging/UI.
+    Cold start: until ``baseline_min_seconds`` of history exists the baseline is 1.0
+    (raw EAR) / the first pitch sample, so the first second is conservative.
 
     ``reset()`` returns it to a cold-start state (new session / new video).
     """
@@ -525,16 +537,28 @@ class TemporalFeatureTracker:
     window_seconds: float = field(default_factory=lambda: SETTINGS.window_seconds)
     alpha: float = field(default_factory=lambda: SETTINGS.ema_alpha)
     fps: float = field(default_factory=lambda: SETTINGS.fps)
-    ear_closed_threshold: float = field(default_factory=lambda: SETTINGS.ear_closed_threshold)
-    ear_open_threshold: float = field(default_factory=lambda: SETTINGS.ear_open_threshold)
+    ear_closed_threshold: float = field(default_factory=lambda: SETTINGS.rear_closed_threshold)
+    ear_open_threshold: float = field(default_factory=lambda: SETTINGS.rear_open_threshold)
+    ear_baseline_quantile: float = field(default_factory=lambda: SETTINGS.ear_baseline_quantile)
+    pitch_baseline_quantile: float = field(default_factory=lambda: SETTINGS.pitch_baseline_quantile)
+    baseline_sample_seconds: float = field(default_factory=lambda: SETTINGS.baseline_sample_seconds)
+    baseline_min_seconds: float = field(default_factory=lambda: SETTINGS.baseline_min_seconds)
 
     _t: Deque[float] = field(default_factory=deque, init=False)
-    _ear: Deque[float] = field(default_factory=deque, init=False)
+    _ear: Deque[float] = field(default_factory=deque, init=False)  # REAR (normalised)
+    _ear_raw: Deque[float] = field(default_factory=deque, init=False)
     _mar: Deque[float] = field(default_factory=deque, init=False)
-    _pitch: Deque[float] = field(default_factory=deque, init=False)
+    _pitch: Deque[float] = field(default_factory=deque, init=False)  # baseline-relative
+    _pitch_raw: Deque[float] = field(default_factory=deque, init=False)
     _yaw: Deque[float] = field(default_factory=deque, init=False)
     _roll: Deque[float] = field(default_factory=deque, init=False)
     _ema: dict[str, float] = field(default_factory=dict, init=False)
+    _ear_hist: Deque[float] = field(default_factory=deque, init=False)
+    _pitch_hist: Deque[float] = field(default_factory=deque, init=False)
+    _last_baseline_t: float = field(default=-1e9, init=False)
+    _ear_baseline: float = field(default=1.0, init=False)
+    _pitch_baseline: float = field(default=float("nan"), init=False)
+    _calibrated: bool = field(default=False, init=False)
     _blinks: list[Blink] = field(default_factory=list, init=False)
     _microsleeps: list[Blink] = field(default_factory=list, init=False)
     _open_state: bool = field(default=True, init=False)
@@ -545,12 +569,16 @@ class TemporalFeatureTracker:
 
     # -- bookkeeping ------------------------------------------------------- #
     def reset(self) -> None:
-        for dq in (self._t, self._ear, self._mar, self._pitch, self._yaw, self._roll):
+        for dq in (self._t, self._ear, self._ear_raw, self._mar, self._pitch, self._pitch_raw, self._yaw, self._roll):
             dq.clear()
+        self._ear_hist.clear()
+        self._pitch_hist.clear()
         self._ema.clear()
         self._blinks, self._microsleeps = [], []
         self._open_state, self._blink_start_t, self._blink_min_ear = True, float("nan"), float("nan")
         self._n_frames, self._n_no_face = 0, 0
+        self._last_baseline_t, self._ear_baseline = -1e9, 1.0
+        self._pitch_baseline, self._calibrated = float("nan"), False
 
     @property
     def n_frames(self) -> int:
@@ -588,10 +616,44 @@ class TemporalFeatureTracker:
         while self._t and self._t[0] < cutoff:
             self._t.popleft()
             self._ear.popleft()
+            self._ear_raw.popleft()
             self._mar.popleft()
             self._pitch.popleft()
+            self._pitch_raw.popleft()
             self._yaw.popleft()
             self._roll.popleft()
+
+    # -- baselines ---------------------------------------------------------- #
+    @property
+    def ear_baseline(self) -> float:
+        """This session's open-eye EAR (1.0 until calibrated)."""
+        return self._ear_baseline
+
+    @property
+    def pitch_baseline(self) -> float:
+        """This session's upright head pitch, degrees (NaN until calibrated)."""
+        return self._pitch_baseline
+
+    @property
+    def calibrated(self) -> bool:
+        return self._calibrated
+
+    def _update_baselines(self, ear_raw: float, pitch: float, t: float) -> None:
+        """Resample the session-level open-eye / upright-pitch baselines."""
+        if t - self._last_baseline_t >= self.baseline_sample_seconds:
+            if np.isfinite(ear_raw):
+                self._ear_hist.append(ear_raw)
+            if np.isfinite(pitch):
+                self._pitch_hist.append(pitch)
+            self._last_baseline_t = t
+        if self.elapsed_seconds >= self.baseline_min_seconds:
+            if len(self._ear_hist) >= 4:
+                q = float(np.quantile(self._ear_hist, self.ear_baseline_quantile))
+                if q > 1e-3:
+                    self._ear_baseline = q
+            if len(self._pitch_hist) >= 4:
+                self._pitch_baseline = float(np.quantile(self._pitch_hist, self.pitch_baseline_quantile))
+            self._calibrated = True
 
     def update(self, feats: FrameFeatures) -> None:
         """Push one frame's instantaneous features into the window."""
@@ -600,14 +662,27 @@ class TemporalFeatureTracker:
             self._n_no_face += 1
             self._trim(feats.t)
             return
-        ear = self._smooth("ear", feats.ear)
+        ear_raw = self._smooth("ear", feats.ear)
+        pitch_raw = self._smooth("pitch", feats.pitch)
+        self._update_baselines(ear_raw, pitch_raw, feats.t)
+
+        baseline = self._ear_baseline if self._ear_baseline > 1e-3 else 1.0
+        rear = ear_raw / baseline if np.isfinite(ear_raw) else float("nan")
+        pitch_rel = (
+            pitch_raw - self._pitch_baseline
+            if np.isfinite(pitch_raw) and np.isfinite(self._pitch_baseline)
+            else pitch_raw
+        )
+
         self._t.append(feats.t)
-        self._ear.append(ear)
+        self._ear.append(rear)
+        self._ear_raw.append(ear_raw)
         self._mar.append(self._smooth("mar", feats.mar))
-        self._pitch.append(self._smooth("pitch", feats.pitch))
+        self._pitch.append(pitch_rel)
+        self._pitch_raw.append(pitch_raw)
         self._yaw.append(self._smooth("yaw", feats.yaw))
         self._roll.append(self._smooth("roll", feats.roll))
-        self._detect_closure_transition(feats.t, ear)
+        self._detect_closure_transition(feats.t, rear)
         self._trim(feats.t)
 
     def _detect_closure_transition(self, t: float, ear: float) -> None:
@@ -622,8 +697,6 @@ class TemporalFeatureTracker:
                 dur = t - self._blink_start_t
                 ev = Blink(self._blink_start_t, t, self._blink_min_ear)
                 (self._microsleeps if dur >= 1.5 else self._blinks).append(ev)
-                if dur >= self.window_seconds * 2:
-                    pass  # long closures are events, not blinks
                 self._open_state = True
 
     # -- outputs ----------------------------------------------------------- #
@@ -651,10 +724,25 @@ class TemporalFeatureTracker:
     def feature_dict(self) -> dict[str, float]:
         return FEATURES.to_dict(self.window_vector())
 
+    def diagnostics(self) -> dict[str, float]:
+        """Pre-calibration values + baseline state (logged, never fed to the model)."""
+
+        def last(dq: Deque[float]) -> float:
+            return float(dq[-1]) if dq else float("nan")
+
+        return {
+            "ear_raw": round(last(self._ear_raw), 6),
+            "pitch_raw": round(last(self._pitch_raw), 6),
+            "ear_baseline": round(float(self._ear_baseline), 6),
+            "pitch_baseline": round(float(self._pitch_baseline), 6),
+            "calibrated": float(self._calibrated),
+        }
+
     def summary(self) -> dict[str, float]:
         """Human-readable rollup used by the API ``/stream`` summary and UI."""
         vec = self.window_vector()
         d = FEATURES.to_dict(vec)
+        d.update(self.diagnostics())
         d.update(
             {
                 "frames": float(self._n_frames),
@@ -722,6 +810,7 @@ def extract_timeline(
                         "timestamp": round(t, 4),
                         **feats.as_dict(),
                         **{f"w_{k}": v for k, v in tracker.feature_dict().items()},
+                        **tracker.diagnostics(),
                     }
                 )
     finally:

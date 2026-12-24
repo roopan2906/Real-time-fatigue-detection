@@ -157,10 +157,23 @@ def score(y_true: np.ndarray, prob: np.ndarray, thr: float = 0.5) -> dict[str, f
 
 
 def baseline_predict(X: pd.DataFrame) -> np.ndarray:
-    """The hand-coded rule: smoothed EAR below threshold (or a deep trough) => drowsy."""
-    ear = X["ear"].to_numpy(dtype=float)
-    ear_min = X["ear_min"].to_numpy(dtype=float)
-    return ((ear < BASELINE_EAR_THRESHOLD) | (ear_min < BASELINE_EAR_MIN_THRESHOLD)).astype(float)
+    """The hand-coded rule: smoothed EAR below threshold (or a deep trough) => drowsy.
+
+    Uses the *raw* (un-calibrated) EAR column when the dataset carries one, because
+    the published constant 0.2 threshold is defined on absolute EAR; the model feature
+    ``ear`` is the baseline-normalised REAR where the same constant is meaningless.
+    """
+    if "ear_raw" in X.columns:
+        ear = X["ear_raw"].to_numpy(dtype=float)
+        thr, thr_min = BASELINE_EAR_THRESHOLD, BASELINE_EAR_MIN_THRESHOLD
+    else:
+        ear = X["ear"].to_numpy(dtype=float)
+        thr, thr_min = SETTINGS.rear_closed_threshold, SETTINGS.rear_closed_threshold * 0.85
+    # ear_min is normalised, so scale the trough rule with the same baseline
+    ear_min = X["ear_min"].to_numpy(dtype=float) * (
+        X["ear_baseline"].to_numpy(dtype=float) if "ear_baseline" in X.columns else 1.0
+    )
+    return ((ear < thr) | (ear_min < thr_min)).astype(float)
 
 
 # --------------------------------------------------------------------------- #
@@ -248,10 +261,24 @@ def train(
     search: bool = True,
     save: bool = True,
     op_threshold: float | None = None,
+    include_ambiguous: bool = False,
 ) -> dict[str, Any]:
-    """Full training run; returns the metrics summary dict."""
+    """Full training run; returns the metrics summary dict.
+
+    ``include_ambiguous=False`` (default) drops windows whose drowsy share sits inside
+    the ambiguous band (``config.label_clear_fraction``): a 6 s window that is 50% alert
+    and 50% drowsy has no single correct answer, so training or scoring on it measures
+    label noise rather than model quality.  The *stress* metrics — the same model scored
+    on every window including transitions — are always reported alongside.
+    """
     t0 = time.perf_counter()
-    df = load_dataset(data)
+    df_all = load_dataset(data)
+    n_all = len(df_all)
+    if "decidable" in df_all.columns:
+        df = df_all if include_ambiguous else df_all[df_all["decidable"] == 1].copy()
+    else:
+        log.warning("dataset has no `decidable` column - rebuild it with scripts/build_dataset.sh")
+        df = df_all
     feat_cols = list(FEATURES.names)
     X = df[feat_cols].astype(float)
     y = df["label"].astype(int).to_numpy()
@@ -263,6 +290,13 @@ def train(
         "dataset": {
             "path": str(data or LABELS_CSV),
             "rows": int(len(df)),
+            "rows_in_csv": int(n_all),
+            "ambiguous_windows_excluded": int(n_all - len(df)),
+            "labelling_rule": (
+                f"label = 1 if the window's drowsy share >= {SETTINGS.label_clear_fraction:.2f}, "
+                f"0 if <= {1 - SETTINGS.label_clear_fraction:.2f}, otherwise the window is excluded"
+            ),
+            'include_ambiguous': bool(include_ambiguous),
             "n_features": len(feat_cols),
             "features": feat_cols,
             "positive_label": "drowsy",
@@ -285,6 +319,13 @@ def train(
         mask_test = np.isin(groups, hold)
     X_tr, X_te, y_tr, y_te = X[~mask_test], X[mask_test], y[~mask_test], y[mask_test]
     g_tr, g_te = groups[~mask_test], groups[mask_test]
+    # StratifiedGroupKFold needs at least one held-out group per fold: clamp, so a
+    # small dataset (unit tests, a single new recording) cannot crash the run.
+    n_groups_tr = int(len(set(g_tr.tolist())))
+    if cv_folds > n_groups_tr - 1:
+        adjusted = max(2, n_groups_tr - 1)
+        log.warning("cv_folds %d -> %d (only %d training subjects available)", cv_folds, adjusted, n_groups_tr)
+        cv_folds = adjusted
     summary["holdout"] = {
         "strategy": "subject-wise (no subject appears in train and test)",
         "test_subjects": list(hold),
@@ -346,6 +387,21 @@ def train(
     for src, s in slices.items():
         print(f"   [{src:9s} n={s['rows']:4d}] F1 {s['f1']:.3f}  P {s['precision']:.3f}  R {s['recall']:.3f}  AUC {s['roc_auc']:.3f}")
 
+    # ---- stress test: the same model, scored on EVERY holdout window ---------
+    dfa_all = df_all[np.isin(df_all["subject"].to_numpy(), hold)]
+    if len(dfa_all) > 10:
+        prob_all = model.predict_proba(dfa_all[feat_cols])[:, 1]
+        s_all = score(dfa_all["label"].astype(int).to_numpy(), prob_all, thr)
+        summary["holdout"]["stress_metrics_all_windows"] = {
+            k: (round(v, 4) if isinstance(v, float) else v) for k, v in s_all.items()
+        } | {"rows": int(len(dfa_all))}
+        summary["holdout"]["note_stress"] = (
+            "same model and threshold, but including label-ambiguous transition windows "
+            "(this is the number a live stream actually experiences)"
+        )
+        print(f"STRESS (all {len(dfa_all)} windows incl. transitions): F1 {s_all['f1']:.3f}  "
+              f"P {s_all['precision']:.3f}  R {s_all['recall']:.3f}  AUC {s_all['roc_auc']:.3f}")
+
     # ---- baseline rule -------------------------------------------------------
     base = score(y_te, baseline_predict(X_te))
     summary["baseline_threshold_rule"] = {
@@ -354,6 +410,9 @@ def train(
         "delta_f1": round(hold_metrics["f1"] - base["f1"], 4),
         "delta_roc_auc": round(hold_metrics["roc_auc"] - base["roc_auc"], 4),
     }
+    if "stress_metrics_all_windows" in summary["holdout"]:
+        sa = summary["holdout"]["stress_metrics_all_windows"]
+        summary["baseline_threshold_rule"]["stress_delta_f1"] = round(sa["f1"] - base["f1"], 4)
     print(f"BASELINE (EAR rule): F1 {base['f1']:.3f}  P {base['precision']:.3f}  R {base['recall']:.3f}  "
           f"AUC {base['roc_auc']:.3f}   -> ML gains: dF1 {hold_metrics['f1'] - base['f1']:+.3f}")
 
@@ -419,6 +478,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-search", action="store_true", help="skip randomised search (fast)")
     ap.add_argument("--threshold", type=float, default=None, help="fixed operating threshold")
     ap.add_argument("--dry-run", action="store_true", help="compute metrics without writing artifacts")
+    ap.add_argument("--include-ambiguous", action="store_true",
+                    help="train/eval on label-ambiguous transition windows too")
     args = ap.parse_args(argv)
     train(
         Path(args.data),
@@ -429,6 +490,7 @@ def main(argv: list[str] | None = None) -> int:
         search=not args.no_search,
         save=not args.dry_run,
         op_threshold=args.threshold,
+        include_ambiguous=args.include_ambiguous,
     )
     return 0
 
