@@ -53,8 +53,12 @@ htmlcov/
 *.log
 logs/
 
-# ---- Runtime state ----
+# ---- Runtime state / scratch ----
 data/events.db
 data/events.db-*
 reports/screenshots/*
 !reports/screenshots/.gitkeep
+!reports/screenshots/annotated_landmarks.jpg
+# image_search download staging: byte-identical copies of data/images/*.jpg,
+# kept out of the tree so the repo has exactly one copy of each face image.
+image-search/
