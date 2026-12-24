@@ -1,0 +1,49 @@
+# =============================================================================
+# AURA — Real-Time Fatigue Detection Service
+# Python 3.11 (verified on 3.11.2). CPU-only inference: no CUDA packages needed.
+#
+# Version rationale (single coherent stack, `pip install -r requirements.txt`):
+#   numpy 1.26.x + protobuf 4.25.x are the ABI/proto constraints imposed by
+#   mediapipe 0.10.21 (the last release line that still ships the legacy
+#   `mp.solutions.face_mesh` API *with the bundled 468-landmark model*, i.e. it
+#   runs fully offline). pandas/streamlit/scikit-learn are pinned to releases
+#   that accept that numpy/protobuf window.
+#   opencv-contrib-python-headless (not -python) so the image needs no
+#   libGL.so.1 / libglib on servers and containers.
+# =============================================================================
+
+# ---- Core numerics / vision ----
+numpy==1.26.4
+scipy==1.13.1
+pandas==2.2.3
+matplotlib==3.9.2
+opencv-contrib-python-headless==4.10.0.84
+Pillow==10.4.0
+
+# ---- Facial landmark model ----
+mediapipe==0.10.21
+protobuf==4.25.6
+
+# ---- ML ----
+scikit-learn==1.5.2
+lightgbm==4.5.0
+joblib==1.4.2
+
+# ---- API service ----
+fastapi==0.115.5
+uvicorn[standard]==0.32.1
+pydantic==2.9.2
+python-multipart==0.0.17
+python-dotenv==1.0.1
+
+# ---- Demo UI ----
+streamlit==1.41.1
+pyarrow==17.0.0
+altair==5.4.1
+
+# ---- Storage ----
+pymongo==4.10.1
+
+# ---- Tests / dev ----
+pytest==8.3.4
+httpx==0.27.2
