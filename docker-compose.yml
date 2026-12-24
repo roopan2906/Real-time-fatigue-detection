@@ -1,0 +1,122 @@
+# =============================================================================
+# AURA — one-command deployment
+#
+#   cp .env.example .env
+#   docker compose up --build
+#
+#   → API       http://localhost:8000        (+ /docs Swagger UI)
+#   → Streamlit http://localhost:8501
+#   → MongoDB   mongodb://localhost:27017
+#
+# The API trains the classifier on first boot if models/fatigue_lgbm.pkl is not
+# mounted/present (data/labels/features.csv ships in the image), so a fresh clone
+# + `docker compose up --build` gives you a working service with real metrics.
+# =============================================================================
+
+name: aura
+
+services:
+  mongo:
+    image: mongo:7
+    container_name: aura-mongo
+    restart: unless-stopped
+    command: ["--bind_ip_all", "--quiet", "--logpath", "/dev/null"]
+    ports:
+      - "${MONGO_PORT:-27017}:27017"
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks: [aura-net]
+
+  api:
+    build:
+      context: .
+      dockerfile: api/Dockerfile
+    image: aura-api:1.0.0
+    container_name: aura-api
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      API_HOST: 0.0.0.0
+      API_PORT: "8000"
+      MONGO_URI: mongodb://mongo:27017/aura
+      MONGO_DB: aura
+      MONGO_COLLECTION: fatigue_events
+      DB_BACKEND: auto
+      SQLITE_PATH: /app/data/events.db
+      DETECTOR_MODEL_PATH: /app/models/fatigue_lgbm.pkl
+      SCALER_MODEL_PATH: /app/models/scaler.pkl
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-64}
+    ports:
+      - "${API_PORT:-8000}:8000"
+    volumes:
+      - ./models:/app/models            # share the trained bundle with the UI container
+      - ./data/labels:/app/data/labels  # features.csv (read) + evaluation writes
+      - api-events:/app/data/store      # SQLite fallback lives here, survives restarts
+    # Uncomment for a real webcam inside the container (requires an attached device):
+    # devices:
+    #   - /dev/video0
+    depends_on:
+      mongo:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4).status==200 else 1)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 45s
+    networks: [aura-net]
+
+  app:
+    build:
+      context: .
+      dockerfile: app/Dockerfile
+    image: aura-app:1.0.0
+    container_name: aura-app
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      API_URL: http://api:8000
+      DB_BACKEND: sqlite
+      SQLITE_PATH: /app/data/events.db
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    ports:
+      - "${APP_PORT:-8501}:8501"
+    volumes:
+      - ./models:/app/models
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test:
+        ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=4).read()==b'ok' else 1)"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+    networks: [aura-net]
+
+volumes:
+  mongo-data:
+  api-events:
+
+networks:
+  aura-net:
+    driver: bridge
