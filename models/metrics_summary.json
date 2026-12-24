@@ -1,0 +1,360 @@
+{
+  "dataset": {
+    "path": "/home/user/Real-time-fatigue-detection/data/labels/features.csv",
+    "rows": 1405,
+    "n_features": 8,
+    "features": [
+      "ear",
+      "ear_min",
+      "blink_rate",
+      "perclos",
+      "pitch",
+      "yaw",
+      "mar",
+      "roll"
+    ],
+    "positive_label": "drowsy",
+    "drowsy_rows": 536,
+    "alert_rows": 869,
+    "drowsy_share": 0.3815,
+    "subjects": [
+      "subject1",
+      "subject2",
+      "subject3",
+      "synth1",
+      "synth2",
+      "synth3",
+      "synth4",
+      "synth5"
+    ],
+    "sources": [
+      "simulated",
+      "video"
+    ],
+    "rows_by_source": {
+      "simulated": 870,
+      "video": 535
+    },
+    "scale_pos_weight": 1.6213
+  },
+  "holdout": {
+    "strategy": "subject-wise (no subject appears in train and test)",
+    "test_subjects": [
+      "subject1",
+      "synth4"
+    ],
+    "train_rows": 1038,
+    "test_rows": 367,
+    "test_drowsy_share": 0.5368,
+    "test_sources": [
+      "simulated",
+      "video"
+    ],
+    "operating_threshold": 0.52,
+    "metrics": {
+      "accuracy": 0.8256,
+      "precision": 0.8556,
+      "recall": 0.8122,
+      "f1": 0.8333,
+      "confusion": {
+        "tn": 143,
+        "fp": 27,
+        "fn": 37,
+        "tp": 160
+      },
+      "roc_auc": 0.9265,
+      "log_loss": 0.4657
+    },
+    "by_source": {
+      "simulated": {
+        "accuracy": 0.8851,
+        "precision": 0.9091,
+        "recall": 0.7692,
+        "f1": 0.8333,
+        "confusion": {
+          "tn": 104,
+          "fp": 5,
+          "fn": 15,
+          "tp": 50
+        },
+        "roc_auc": 0.964,
+        "log_loss": 0.3371,
+        "rows": 174
+      },
+      "video": {
+        "accuracy": 0.772,
+        "precision": 0.8333,
+        "recall": 0.8333,
+        "f1": 0.8333,
+        "confusion": {
+          "tn": 39,
+          "fp": 22,
+          "fn": 22,
+          "tp": 110
+        },
+        "roc_auc": 0.8648,
+        "log_loss": 0.5816,
+        "rows": 193
+      }
+    }
+  },
+  "search": {
+    "n_iter": 12,
+    "cv_folds": 3,
+    "strategy": "randomised, subject-aware StratifiedGroupKFold, scoring=roc_auc",
+    "best_params": {
+      "num_leaves": 15,
+      "learning_rate": 0.1,
+      "n_estimators": 300,
+      "min_child_samples": 20,
+      "subsample": 0.9,
+      "colsample_bytree": 1.0,
+      "scale_pos_weight": 2.061946902654867
+    },
+    "best_cv_roc_auc": 0.8611,
+    "trials": [
+      {
+        "iter": 0,
+        "num_leaves": 15,
+        "learning_rate": 0.1,
+        "n_estimators": 300,
+        "min_child_samples": 20,
+        "subsample": 0.9,
+        "colsample_bytree": 1.0,
+        "scale_pos_weight": 2.061946902654867,
+        "cv_roc_auc": 0.8611,
+        "cv_f1": 0.7149
+      },
+      {
+        "iter": 1,
+        "num_leaves": 15,
+        "learning_rate": 0.1,
+        "n_estimators": 150,
+        "min_child_samples": 10,
+        "subsample": 0.9,
+        "colsample_bytree": 1.0,
+        "scale_pos_weight": 2.061946902654867,
+        "cv_roc_auc": 0.8611,
+        "cv_f1": 0.7149
+      },
+      {
+        "iter": 2,
+        "num_leaves": 63,
+        "learning_rate": 0.1,
+        "n_estimators": 500,
+        "min_child_samples": 40,
+        "subsample": 0.9,
+        "colsample_bytree": 0.7,
+        "scale_pos_weight": 2.061946902654867,
+        "cv_roc_auc": 0.8611,
+        "cv_f1": 0.7149
+      },
+      {
+        "iter": 3,
+        "num_leaves": 63,
+        "learning_rate": 0.06,
+        "n_estimators": 300,
+        "min_child_samples": 20,
+        "subsample": 0.8,
+        "colsample_bytree": 1.0,
+        "scale_pos_weight": 2.061946902654867,
+        "cv_roc_auc": 0.8611,
+        "cv_f1": 0.7149
+      },
+      {
+        "iter": 4,
+        "num_leaves": 63,
+        "learning_rate": 0.06,
+        "n_estimators": 300,
+        "min_child_samples": 40,
+        "subsample": 0.9,
+        "colsample_bytree": 0.9,
+        "scale_pos_weight": 2.061946902654867,
+        "cv_roc_auc": 0.8611,
+        "cv_f1": 0.7149
+      },
+      {
+        "iter": 5,
+        "num_leaves": 31,
+        "learning_rate": 0.03,
+        "n_estimators": 150,
+        "min_child_samples": 20,
+        "subsample": 1.0,
+        "colsample_bytree": 0.7,
+        "scale_pos_weight": 2.061946902654867,
+        "cv_roc_auc": 0.8611,
+        "cv_f1": 0.7149
+      },
+      {
+        "iter": 6,
+        "num_leaves": 63,
+        "learning_rate": 0.1,
+        "n_estimators": 150,
+        "min_child_samples": 20,
+        "subsample": 0.8,
+        "colsample_bytree": 1.0,
+        "scale_pos_weight": 2.061946902654867,
+        "cv_roc_auc": 0.8611,
+        "cv_f1": 0.7149
+      },
+      {
+        "iter": 7,
+        "num_leaves": 63,
+        "learning_rate": 0.06,
+        "n_estimators": 150,
+        "min_child_samples": 40,
+        "subsample": 0.9,
+        "colsample_bytree": 1.0,
+        "scale_pos_weight": 2.061946902654867,
+        "cv_roc_auc": 0.8611,
+        "cv_f1": 0.7149
+      },
+      {
+        "iter": 8,
+        "num_leaves": 63,
+        "learning_rate": 0.1,
+        "n_estimators": 500,
+        "min_child_samples": 10,
+        "subsample": 0.9,
+        "colsample_bytree": 0.9,
+        "scale_pos_weight": 2.061946902654867,
+        "cv_roc_auc": 0.8611,
+        "cv_f1": 0.7149
+      },
+      {
+        "iter": 9,
+        "num_leaves": 31,
+        "learning_rate": 0.03,
+        "n_estimators": 300,
+        "min_child_samples": 10,
+        "subsample": 1.0,
+        "colsample_bytree": 1.0,
+        "scale_pos_weight": 2.061946902654867,
+        "cv_roc_auc": 0.8611,
+        "cv_f1": 0.7149
+      },
+      {
+        "iter": 10,
+        "num_leaves": 63,
+        "learning_rate": 0.1,
+        "n_estimators": 300,
+        "min_child_samples": 40,
+        "subsample": 0.9,
+        "colsample_bytree": 0.7,
+        "scale_pos_weight": 2.061946902654867,
+        "cv_roc_auc": 0.8611,
+        "cv_f1": 0.7149
+      },
+      {
+        "iter": 11,
+        "num_leaves": 63,
+        "learning_rate": 0.06,
+        "n_estimators": 150,
+        "min_child_samples": 20,
+        "subsample": 1.0,
+        "colsample_bytree": 0.7,
+        "scale_pos_weight": 2.061946902654867,
+        "cv_roc_auc": 0.8611,
+        "cv_f1": 0.7149
+      }
+    ]
+  },
+  "cv": {
+    "accuracy": {
+      "mean": 0.8409960149298616,
+      "std": 0.07766453774465702
+    },
+    "precision": {
+      "mean": 0.8017115554086803,
+      "std": 0.08514754420927978
+    },
+    "recall": {
+      "mean": 0.7063351792329835,
+      "std": 0.2594478361549738
+    },
+    "f1": {
+      "mean": 0.7167551778696911,
+      "std": 0.1595544814307756
+    },
+    "roc_auc": {
+      "mean": 0.9132932262526652,
+      "std": 0.06731831350800212
+    },
+    "log_loss": {
+      "mean": 0.49354817255016614,
+      "std": 0.28777808888867573
+    },
+    "best_threshold": {
+      "mean": 0.5199999999999999,
+      "std": 0.27129319932501067
+    }
+  },
+  "baseline_threshold_rule": {
+    "description": "drowsy if ear < 0.2 or ear_min < 0.18",
+    "metrics": {
+      "accuracy": 0.5749,
+      "precision": 0.5581,
+      "recall": 1.0,
+      "f1": 0.7164,
+      "confusion": {
+        "tn": 14,
+        "fp": 156,
+        "fn": 0,
+        "tp": 197
+      },
+      "roc_auc": 0.5412,
+      "log_loss": 5.8725
+    },
+    "delta_f1": 0.117,
+    "delta_roc_auc": 0.3853
+  },
+  "ablation": {
+    "ear_only": {
+      "accuracy": 0.5722,
+      "precision": 0.7,
+      "recall": 0.3553,
+      "f1": 0.4714,
+      "roc_auc": 0.664,
+      "log_loss": 0.9213
+    },
+    "no_temporal": {
+      "accuracy": 0.5722,
+      "precision": 0.7857,
+      "recall": 0.2792,
+      "f1": 0.412,
+      "roc_auc": 0.7501,
+      "log_loss": 0.992
+    }
+  },
+  "feature_importance_gain": {
+    "perclos": 0.4215,
+    "ear_min": 0.1207,
+    "blink_rate": 0.1184,
+    "pitch": 0.1021,
+    "mar": 0.0778,
+    "ear": 0.0672,
+    "yaw": 0.0482,
+    "roll": 0.0441
+  },
+  "training": {
+    "algorithm": "LightGBM binary (log-loss) + median imputation + StandardScaler",
+    "params": {
+      "scale_pos_weight": 2.061946902654867,
+      "num_leaves": 15,
+      "learning_rate": 0.1,
+      "n_estimators": 300,
+      "min_child_samples": 20,
+      "subsample": 0.9,
+      "colsample_bytree": 1.0
+    },
+    "random_state": 42,
+    "seconds": 6.14,
+    "window_seconds": 6.0,
+    "pose_method": "geometric"
+  },
+  "artifacts": {
+    "classifier": "fatigue_lgbm.pkl",
+    "preprocessor": "scaler.pkl",
+    "note": "fatigue_lgbm.pkl is the complete pipeline (imputer+scaler+LGBM); scaler.pkl is the preprocessing-only sub-pipeline for reuse."
+  }
+}
