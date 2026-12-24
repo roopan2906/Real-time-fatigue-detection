@@ -31,9 +31,11 @@ Notes
 from __future__ import annotations
 
 import base64
+import json
 import os
 import sys
 import time
+from functools import partial
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Optional
@@ -45,6 +47,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import cv2  # noqa: E402
+from pydantic import ValidationError  # noqa: E402
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile  # noqa: E402
 from fastapi.concurrency import run_in_threadpool  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
@@ -52,6 +55,7 @@ from fastapi.responses import JSONResponse  # noqa: E402
 
 from api.schemas import (  # noqa: E402
     ClearResponse,
+    sanitize,
     DetectRequest,
     DetectResponse,
     EventListResponse,
@@ -111,7 +115,21 @@ async def lifespan(app: FastAPI):
         log.info("shutdown: %d detections, %d streams", app.state.detections, app.state.streams)
 
 
+class AuraJSONResponse(JSONResponse):
+    """Response renderer that never emits bare NaN (``json.dumps`` rejects it)."""
+
+    def render(self, content: Any) -> bytes:
+        return json.dumps(
+            sanitize(content),
+            ensure_ascii=False,
+            allow_nan=False,
+            separators=(",", ":"),
+            default=str,
+        ).encode("utf-8")
+
+
 app = FastAPI(
+    default_response_class=AuraJSONResponse,
     title="AURA — Real-Time Fatigue Detection API",
     version=APP_VERSION,
     description=(
@@ -152,6 +170,9 @@ def _det(app_state: Any) -> FatigueDetector:
 
 
 def _decode_image(data: bytes) -> np.ndarray:
+    if not data:
+        # cv2.imdecode raises a raw assertion on an empty buffer; answer 400 instead.
+        raise HTTPException(status_code=400, detail="empty image payload")
     arr = np.frombuffer(data, dtype=np.uint8)
     img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
     if img is None or img.size == 0:
@@ -166,7 +187,7 @@ def _encode_jpeg_b64(img: np.ndarray, quality: int = 80) -> str:
     return base64.b64encode(buf.tobytes()).decode()
 
 
-def _limits_check(upload: UploadFile, size: int) -> None:
+def _limits_check(upload: Optional[UploadFile], size: int) -> None:
     if size > SETTINGS.max_upload_bytes:
         raise HTTPException(status_code=413, detail=f"upload exceeds MAX_UPLOAD_MB ({SETTINGS.max_upload_bytes / 1e6:.0f} MB)")
 
@@ -330,11 +351,11 @@ def _detect_payload(detector: FatigueDetector, img: np.ndarray, req: DetectReque
 
 @app.post("/detect", response_model=DetectResponse, tags=["detect"], response_model_exclude_none=True)
 async def detect_image(
+    request: Request,
     file: Optional[UploadFile] = File(None, description="JPEG/PNG frame"),
     session_id: str = Query("default", max_length=120),
     transient: bool = Query(True, description="single-frame mode: no temporal state kept"),
     return_annotated: bool = Query(False),
-    json_body: Optional[dict] = None,
 ) -> Any:
     """Score one frame.
 
@@ -347,19 +368,39 @@ async def detect_image(
     ```
     """
     detector = _det(app.state)
-    req = DetectRequest.model_validate(json_body or {}) if json_body else DetectRequest(
-        session_id=session_id, transient=transient, return_annotated=return_annotated
-    )
+
+    # A File() parameter makes FastAPI parse the body as form data, so a JSON client
+    # never reaches a typed body parameter -- read the raw body ourselves instead.
+    payload: dict[str, Any] = {}
+    ctype = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
+    if ctype in {"application/json", "text/json"}:
+        try:
+            payload = await request.json()
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=400, detail=f"invalid JSON body: {exc}") from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=422, detail="JSON body must be an object")
+    defaults = {"session_id": session_id, "transient": transient, "return_annotated": return_annotated}
+    try:
+        req = DetectRequest.model_validate({**defaults, **payload})
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=json.loads(exc.json())) from exc
+
     if file is not None:
         raw = await file.read()
         _limits_check(file, len(raw))
         img = _decode_image(raw)
     elif req.image_b64:
         try:
-            raw = base64.b64decode(req.image_b64, validate=False)
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail=f"invalid base64: {exc}") from exc
-        _limits_check(file, len(raw))
+            # validate=True matters here: the permissive mode silently drops characters
+            # that are not in the base64 alphabet, so garbage decodes to b"" and then
+            # fails deeper down (inside cv2) with a far less useful 500.
+            raw = base64.b64decode(req.image_b64, validate=True)
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=400, detail=f"image_b64 is not valid base64: {exc}") from exc
+        if not raw:
+            raise HTTPException(status_code=400, detail="image_b64 decoded to zero bytes")
+        _limits_check(None, len(raw))
         img = _decode_image(raw)
     else:
         raise HTTPException(status_code=422, detail="send an image: multipart field 'file' or JSON 'image_b64'")
@@ -459,7 +500,8 @@ async def stream_video(
     tmp.write_bytes(raw)
     try:
         out = await run_in_threadpool(
-            _process_video, detector, bandit, tmp, session_id, fps, max_frames, sample_every
+            partial(_process_video, detector, bandit, tmp, session_id,
+                    fps=fps, max_frames=max_frames, sample_every=sample_every)
         )
     finally:
         try:
@@ -483,7 +525,8 @@ def stream_local_video(
     if not candidate.exists():
         available = sorted(p.stem for p in Path(SETTINGS.videos_dir).glob("*.mp4"))
         raise HTTPException(status_code=404, detail=f"no such clip. available: {available}")
-    return _process_video(detector, app.state.bandit, candidate, session_id, None, max_frames, sample_every)
+    return _process_video(detector, app.state.bandit, candidate, session_id, fps=None,
+                          max_frames=max_frames, sample_every=sample_every)
 
 
 # --------------------------------------------------------------------------- #

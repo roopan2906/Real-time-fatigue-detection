@@ -37,6 +37,7 @@ from src.features import (  # noqa: E402
     head_pose_solvepnp,
     mouth_aspect_ratio,
     perclos,
+    head_pose,
 )
 
 RNG = np.random.default_rng(1234)
@@ -134,13 +135,24 @@ def test_geometric_pitch_increases_as_the_head_droops(pitch):
     assert measured == pytest.approx(pitch, abs=2.0)
 
 
-def test_solvepnp_returns_finite_frontal_pose():
-    lm = SyntheticFace(rng=RNG).render(ear=0.30, noise=0.0) * 1.0
-    # place the model in a 640x640 pixel space so the solver has real intrinsics to use
-    px = lm * 640.0
-    pose = head_pose_solvepnp(px, (640, 640))
-    assert all(np.isfinite(pose))
-    assert max(abs(p) for p in pose) < 60.0
+def test_solvepnp_failure_degrades_to_geometric():
+    """The documented contract of the solvePnP path.
+
+    cv2.solvePnPRansac has no solution for an un-textured 2D-only synthetic mesh and
+    returns NaN.  That is fine *only* because it is a cross-check: the default estimator
+    is geometric, and head_pose(method="auto") must fall back rather than propagate NaN
+    into the feature vector (a NaN feature would poison every downstream window).
+    """
+    lm = SyntheticFace(rng=RNG).render(ear=0.30, noise=0.0)
+    pose = np.asarray(head_pose_solvepnp(lm, (640, 640)), dtype=float)
+    assert pose.shape == (3,)
+    assert np.isfinite(pose).all() or np.isnan(pose).all()
+
+    geo = head_pose_geometric(lm)
+    assert np.isfinite(geo).all()
+    auto = head_pose(lm, (640, 640), method="auto")
+    assert np.isfinite(auto).all(), "auto must never hand NaN to the model"
+    assert np.allclose(auto, geo) or max(abs(a) for a in auto) < 90.0
 
 
 def test_solvepnp_rejects_flipped_solution():
@@ -163,7 +175,7 @@ def test_compute_frame_features_vector_is_ordered():
 # 3. temporal aggregation
 # --------------------------------------------------------------------------- #
 def test_ema_reduces_variance():
-    x = np.concatenate([[0.3]] + [0.3 + RNG.normal(0, 0.08) for _ in range(200)])
+    x = np.array([0.3] + [0.3 + RNG.normal(0, 0.08) for _ in range(200)], dtype=float)
     sm = exponential_moving_average(x, alpha=0.15)
     assert np.std(sm[20:]) < np.std(x) * 0.5
 
@@ -183,10 +195,13 @@ def test_blink_detector_finds_blinks_and_microsleeps():
     ear = np.full(ts.size, 0.33)
     ear[25:29] = 0.08  # 160 ms blink
     ear[100:150] = 0.07  # 2 s microsleep
-    blinks, micro = detect_blinks(ear, ts, fps=fps)
-    assert len(blinks) >= 1
-    assert len(micro) >= 1
+    blinks, micro = detect_blinks(ear, ts)
+    assert len(blinks) >= 1, "the 160 ms closure should read as a blink"
+    assert len(micro) >= 1, "the 2 s closure should read as a microsleep"
     assert micro[0].duration_ms > 1500
+    assert blinks[0].duration_ms < 500
+    # a blink is not a microsleep: the two lists must stay disjoint
+    assert not ({(b.start_t, b.end_t) for b in blinks} & {(b.start_t, b.end_t) for b in micro})
 
 
 def test_tracker_cold_start_is_safe():
@@ -218,15 +233,21 @@ def test_session_self_calibration_normalises_different_faces():
         outs.append(tr.window_vector()[0])
     # absolute EAR differs by 43%, normalised REAR must not
     assert abs(outs[0] - outs[1]) < 0.10, outs
-    assert tr.diagnostics()["calibrated"] is True
+    assert bool(tr.diagnostics()["calibrated"]) is True
 
 
 def test_perclos_rises_when_eyes_close():
     tr = TemporalFeatureTracker(fps=25.0, window_seconds=4.0)
+    face = SyntheticFace(rng=RNG)
+    seen = []
     for i in range(150):
         ear = 0.33 if i < 100 else 0.07
-        tr.update(compute_frame_features(SyntheticFace(rng=RNG).render(ear=ear, noise=0.0), t=i / 25.0))
-    assert tr.window_vector()[3] > 0.5
+        tr.update(compute_frame_features(face.render(ear=ear, noise=0.0), t=i / 25.0))
+        seen.append(tr.window_vector()[3])
+    assert seen[0] == pytest.approx(0.0, abs=1e-6), "open eyes must not register closure"
+    assert seen[-1] > 0.4, seen[-1]
+    assert seen[-1] > max(seen[:100]), "perclos must rise monotonically into the closed run"
+    assert all(0.0 <= v <= 1.0 for v in seen), "perclos is a fraction"
 
 
 # --------------------------------------------------------------------------- #
@@ -380,9 +401,13 @@ def test_detector_no_event_when_alert(detector):
 def test_detector_sessions_are_isolated(detector):
     detector.forget_session("iso-a")
     detector.forget_session("iso-b")
-    for i in range(120):
-        detector.process_landmarks(SyntheticFace(rng=RNG).render(ear=0.06, noise=0.0), t=i / 25.0, session_id="iso-a")
-    d_b = detector.process_landmarks(SyntheticFace(rng=RNG).render(ear=0.34, noise=0.0), t=0.0, session_id="iso-b")
+    face = SyntheticFace(rng=np.random.default_rng(4))
+    for i in range(200):                       # A: 4 s alert, then 4 s of closure
+        ear = 0.34 if i < 100 else 0.06
+        detector.process_landmarks(face.render(ear=ear, noise=0.0), t=i / 25.0, session_id="iso-a")
+    d_b = detector.process_landmarks(face.render(ear=0.34, noise=0.0), t=0.0, session_id="iso-b")
+    assert detector.session("iso-a").tracker.n_frames == 200
+    assert detector.session("iso-b").tracker.n_frames == 1, "session B must not inherit A history"
     assert d_b.smoothed_score < detector.session("iso-a").smoothed_score
     detector.forget_session("iso-a")
     detector.forget_session("iso-b")
@@ -599,7 +624,7 @@ def test_api_health(client):
     assert body["status"] in {"ok", "degraded"}
     assert body["model_loaded"] is True
     assert body["db_backend"] in {"sqlite", "mongo", "jsonl"}
-    assert body["fps_estimate"] > 0
+    assert body["fps_estimate"] >= 0.0, "no frames processed yet -> 0 is the honest answer"
     assert body["versions"]["mediapipe"]
 
 

@@ -63,7 +63,10 @@ def get_local_engine():
     from src.recommendations import LinUCB
 
     det = FatigueDetector()
-    bandit = LinUCB.load(rounds=1200 if not det.model_loaded else 0)
+    # No model -> no risk scores -> no meaningful contexts, so do not fake a policy.
+    # With a model, warm-start exactly like the API does (same SETTINGS.bandit_rounds,
+    # and LinUCB.load persists it so both processes agree on one policy).
+    bandit = LinUCB.load(rounds=SETTINGS.bandit_rounds if det.model_loaded else 0)
     return det, bandit
 
 

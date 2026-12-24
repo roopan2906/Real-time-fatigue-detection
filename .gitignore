@@ -52,3 +52,9 @@ htmlcov/
 # ---- Logs ----
 *.log
 logs/
+
+# ---- Runtime state ----
+data/events.db
+data/events.db-*
+reports/screenshots/*
+!reports/screenshots/.gitkeep

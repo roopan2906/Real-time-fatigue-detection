@@ -5,7 +5,7 @@ ifeq ($(wildcard .venv/bin/python),)
 PY = python3
 endif
 
-.PHONY: help venv install demo-data dataset render-clips train evaluate test notebook up down logs clean
+.PHONY: help venv install demo-data dataset render-clips train evaluate test notebook smoke api ui demo up down logs clean
 
 help:  ## list targets
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -44,6 +44,16 @@ evaluate:  ## metrics, plots, latency benchmark, report -> evaluation/
 test:  ## pytest smoke + unit suite
 	$(PY) -m pytest -q
 
+notebook:  ## regenerate + execute notebooks/fatigue_walkthrough.ipynb
+	$(PY) -m pip install -q -r requirements-dev.txt
+	$(PY) -m ipykernel install --user --name aura --display-name "AURA (project venv)" >/dev/null
+	$(PY) tools/build_notebook.py
+
+smoke:  ## drive the dashboard headlessly and fail on any exception
+	$(PY) tools/smoke_ui.py
+
+demo: train evaluate test notebook  ## rebuild model, report, tests and notebook
+
 api:  ## run the FastAPI service on :8000
 	$(PY) -m uvicorn api.main:app --host 0.0.0.0 --port $${API_PORT:-8000}
 
@@ -60,4 +70,4 @@ logs:
 	docker compose logs -f --tail=100
 
 clean:  ## remove caches + generated artifacts
-	rm -rf .pytest_cache **/__pycache__ data/labels/features.csv models/fatigue_lgbm.pkl models/scaler.pkl
+	rm -rf .pytest_cache **/__pycache__ data/labels/features.csv models/fatigue_lgbm.pkl models/scaler.pkl models/linucb_state.json data/events.db

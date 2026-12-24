@@ -459,6 +459,16 @@ class LinUCB:
         path = Path(path or SETTINGS.bandit_state_path)
         bandit = cls(rounds=rounds)
         if not path.exists():
+            if rounds > 0:
+                # Persist the warm start. Two reasons: the next process boots in ~0 s
+                # instead of re-running `rounds` simulated updates, and the API, the
+                # dashboard and the notebook then all describe *one* policy instead of
+                # three policies learned from three different random seeds.
+                try:
+                    bandit.save(path)
+                    log.info("warm-started bandit (%d rounds) and persisted to %s", rounds, path.name)
+                except OSError as exc:
+                    log.warning("could not persist bandit state: %s", exc)
             return bandit
         try:
             data = json.loads(path.read_text())

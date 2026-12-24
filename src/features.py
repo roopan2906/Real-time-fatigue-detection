@@ -556,7 +556,7 @@ class TemporalFeatureTracker:
     _ear_hist: Deque[float] = field(default_factory=deque, init=False)
     _pitch_hist: Deque[float] = field(default_factory=deque, init=False)
     _last_baseline_t: float = field(default=-1e9, init=False)
-    _ear_baseline: float = field(default=1.0, init=False)
+    _ear_baseline: float = field(default=float("nan"), init=False)
     _pitch_baseline: float = field(default=float("nan"), init=False)
     _calibrated: bool = field(default=False, init=False)
     _blinks: list[Blink] = field(default_factory=list, init=False)
@@ -577,7 +577,7 @@ class TemporalFeatureTracker:
         self._blinks, self._microsleeps = [], []
         self._open_state, self._blink_start_t, self._blink_min_ear = True, float("nan"), float("nan")
         self._n_frames, self._n_no_face = 0, 0
-        self._last_baseline_t, self._ear_baseline = -1e9, 1.0
+        self._last_baseline_t, self._ear_baseline = -1e9, float("nan")
         self._pitch_baseline, self._calibrated = float("nan"), False
 
     @property
@@ -639,7 +639,18 @@ class TemporalFeatureTracker:
         return self._calibrated
 
     def _update_baselines(self, ear_raw: float, pitch: float, t: float) -> None:
-        """Resample the session-level open-eye / upright-pitch baselines."""
+        """Resample the session-level open-eye / upright-pitch baselines.
+
+        Cold start matters: the baseline must never be a *constant*, because EAR is
+        normalised by it.  Seeding it at 1.0 (the old behaviour) made a fresh session
+        read REAR ~= raw EAR ~= 0.35 for a *wide-open* eye, i.e. every new driver looked
+        drowsy for the first second and could raise a false alarm before calibration.
+        The provisional baseline is therefore the running maximum of this session's own
+        EAR — "as open as this driver has been" — which starts at REAR ~= 1.0 (eyes open)
+        and is refined into a robust quantile once enough history exists.
+        """
+        if np.isfinite(ear_raw) and (not np.isfinite(self._ear_baseline) or ear_raw > self._ear_baseline):
+            self._ear_baseline = ear_raw
         if t - self._last_baseline_t >= self.baseline_sample_seconds:
             if np.isfinite(ear_raw):
                 self._ear_hist.append(ear_raw)
@@ -666,12 +677,14 @@ class TemporalFeatureTracker:
         pitch_raw = self._smooth("pitch", feats.pitch)
         self._update_baselines(ear_raw, pitch_raw, feats.t)
 
-        baseline = self._ear_baseline if self._ear_baseline > 1e-3 else 1.0
+        baseline = self._ear_baseline if np.isfinite(self._ear_baseline) and self._ear_baseline > 1e-3 else 1.0
         rear = ear_raw / baseline if np.isfinite(ear_raw) else float("nan")
+        # before the upright baseline exists, "relative pitch" is just raw pitch; a
+        # driver who starts out leaning back would otherwise get a large negative pitch
         pitch_rel = (
             pitch_raw - self._pitch_baseline
             if np.isfinite(pitch_raw) and np.isfinite(self._pitch_baseline)
-            else pitch_raw
+            else 0.0 if not np.isfinite(pitch_raw) else pitch_raw - min(pitch_raw, 0.0)
         )
 
         self._t.append(feats.t)

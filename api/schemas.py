@@ -7,9 +7,11 @@ typed against these models.
 
 from __future__ import annotations
 
+import math
+
 from typing import Any, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_serializer
 
 RISK_BANDS = ("low", "medium", "high")
 SOURCES = ("api", "stream", "demo", "cli", "test", "webcam")
@@ -22,13 +24,43 @@ def strip_data_uri(value: str | None) -> str | None:
     return value
 
 
+def finite_or_none(value: Any) -> Any:
+    """Map NaN / +-Inf to ``None``.
+
+    A tracker legitimately returns ``blink_rate = NaN`` before it has two seconds of
+    history, but ``json.dumps`` (which FastAPI calls with ``allow_nan=False``) raises on
+    NaN.  The API boundary is where that becomes explicit absence — a client can tell
+    "not enough history" from "zero blinks", which a silent 0.0 could not.
+    """
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    return value
+
+
+def sanitize(payload: Any) -> Any:
+    """Recursively apply :func:`finite_or_none` to dicts / lists / tuples."""
+    if isinstance(payload, dict):
+        return {k: sanitize(v) for k, v in payload.items()}
+    if isinstance(payload, (list, tuple)):
+        return [sanitize(v) for v in payload]
+    return finite_or_none(payload)
+
+
+class AuraModel(BaseModel):
+    """Base model whose JSON never contains NaN."""
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler):  # noqa: ANN401
+        return sanitize(handler(self))
+
+
 def validate_band(band: str) -> str:
     if band not in RISK_BANDS:
         raise ValueError(f"risk_band must be one of {RISK_BANDS}")
     return band
 
 
-class FeatureVector(BaseModel):
+class FeatureVector(AuraModel):
     """The 8 model inputs plus the calibration diagnostics the UI draws.
 
     ``ear`` is *baseline-normalised* REAR (~1.0 open, ~0.35 shut); ``pitch`` is
@@ -54,7 +86,7 @@ class FeatureVector(BaseModel):
     face_detected: Optional[bool] = None
 
 
-class FatigueEvent(BaseModel):
+class FatigueEvent(AuraModel):
     """A persisted fatigue episode (mirrors the Mongo doc / SQLite row)."""
 
     event_id: str
@@ -70,7 +102,7 @@ class FatigueEvent(BaseModel):
     sustained_seconds: Optional[float] = None
 
 
-class DetectRequest(BaseModel):
+class DetectRequest(AuraModel):
     """Single-frame detection: either a base64 image or multipart upload."""
 
     model_config = ConfigDict(extra="forbid", json_schema_extra={
@@ -88,7 +120,7 @@ class DetectRequest(BaseModel):
         return strip_data_uri(v)
 
 
-class DetectResponse(BaseModel):
+class DetectResponse(AuraModel):
     session_id: str
     risk_score: float
     smoothed_score: float
@@ -103,7 +135,7 @@ class DetectResponse(BaseModel):
     model: dict[str, Any] = Field(default_factory=dict)
 
 
-class StreamSummary(BaseModel):
+class StreamSummary(AuraModel):
     frames: int
     frames_with_face: int
     duration_seconds: float
@@ -118,13 +150,13 @@ class StreamSummary(BaseModel):
     processing_seconds: float = 0.0
 
 
-class TimelinePoint(BaseModel):
+class TimelinePoint(AuraModel):
     t: float
     score: float
     band: str
 
 
-class StreamResponse(BaseModel):
+class StreamResponse(AuraModel):
     session_id: str
     video: str
     summary: StreamSummary
@@ -134,7 +166,7 @@ class StreamResponse(BaseModel):
     feature_summary: dict[str, Any]
 
 
-class TipContext(BaseModel):
+class TipContext(AuraModel):
     """Wellness-tip context. All fields optional — missing ones use neutral priors."""
 
     risk: float = Field(default=0.0, ge=0.0, le=1.0)
@@ -146,14 +178,14 @@ class TipContext(BaseModel):
     session_length_min: float = Field(default=0.0, ge=0.0, le=1440.0)
 
 
-class RecommendRequest(BaseModel):
+class RecommendRequest(AuraModel):
     context: TipContext = Field(default_factory=TipContext)
     session_id: str = Field(default="default", min_length=1, max_length=120)
     top_k: int = Field(default=3, ge=1, le=8)
     record: bool = Field(default=False, description="attach the tip to the session's last fatigue event")
 
 
-class RecommendResponse(BaseModel):
+class RecommendResponse(AuraModel):
     tip_id: str
     title: str
     text: str
@@ -166,7 +198,7 @@ class RecommendResponse(BaseModel):
     round: int
 
 
-class TipOut(BaseModel):
+class TipOut(AuraModel):
     tip_id: str
     title: str
     text: str
@@ -174,7 +206,7 @@ class TipOut(BaseModel):
     duration_s: int
 
 
-class FeedbackRequest(BaseModel):
+class FeedbackRequest(AuraModel):
     arm: int = Field(ge=0, le=16)
     risk_before: float = Field(ge=0.0, le=1.0)
     risk_after: float = Field(ge=0.0, le=1.0)
@@ -182,19 +214,19 @@ class FeedbackRequest(BaseModel):
     session_id: str = Field(default="default")
 
 
-class FeedbackResponse(BaseModel):
+class FeedbackResponse(AuraModel):
     reward: float
     total_rounds: int
     arm: int
 
 
-class EventListResponse(BaseModel):
+class EventListResponse(AuraModel):
     backend: str
     count: int
     events: list[FatigueEvent]
 
 
-class HealthResponse(BaseModel):
+class HealthResponse(AuraModel):
     status: str
     model_loaded: bool
     model_path: str
@@ -210,7 +242,7 @@ class HealthResponse(BaseModel):
     warnings: list[str] = Field(default_factory=list)
 
 
-class ServiceInfo(BaseModel):
+class ServiceInfo(AuraModel):
     name: str
     description: str
     version: str
@@ -221,7 +253,7 @@ class ServiceInfo(BaseModel):
     docs: str
 
 
-class ClearResponse(BaseModel):
+class ClearResponse(AuraModel):
     session_id: Optional[str]
     removed: int
     backend: str

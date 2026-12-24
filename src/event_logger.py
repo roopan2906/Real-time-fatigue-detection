@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import pathlib
 import sqlite3
 import sys
 import threading
@@ -287,8 +288,17 @@ class EventLogger:
         return getattr(self._backend_obj, "name", "memory")
 
     def describe(self) -> str:
+        """Human-readable backend location, e.g. ``sqlite:/path/to/events.db``."""
         loc = getattr(self._backend_obj, "path", None) or getattr(self._backend_obj, "col", None)
-        return f"{self.backend}:{loc if isinstance(loc, str) else (loc.full_name if loc is not None else '?')}"
+        if loc is None:
+            where = "?"
+        elif isinstance(loc, pathlib.PurePath):
+            where = str(loc)
+        elif hasattr(loc, "full_name"):  # pymongo Collection
+            where = loc.full_name
+        else:
+            where = str(loc)
+        return f"{self.backend}:{where}"
 
     # -- writes ------------------------------------------------------------ #
     def log_event(

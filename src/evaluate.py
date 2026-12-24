@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -31,7 +32,11 @@ if str(ROOT) not in sys.path:
 import joblib  # noqa: E402
 import matplotlib  # noqa: E402
 
-matplotlib.use("Agg")  # headless sandbox / containers: no display required
+# Headless by default (the sandbox and the containers have no display), but never
+# override a backend that is already active: a Jupyter kernel selects "inline", and
+# forcing Agg there makes every notebook figure vanish without an error.
+if os.environ.get("AURA_FORCE_MPL_AGG", "1") == "1" and "JPY_PARENT_PID" not in os.environ:
+    matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import pandas as pd  # noqa: E402
 from sklearn.metrics import (  # noqa: E402
@@ -270,6 +275,7 @@ def md_table(rows: list[list[str]], header: list[str]) -> str:
 def write_report(
     metrics: dict[str, Any],
     hold: dict[str, Any],
+    scope: dict[str, int],
     per_class: pd.DataFrame,
     cm: np.ndarray,
     model_bench: dict[str, Any],
@@ -332,6 +338,13 @@ def write_report(
             ["metric", f"{5}-fold CV (mean ± std)", f"subject-wise holdout @ {thr:.2f}", "target", "met"],
         ),
         "",
+        f"- Scope of §2/§3/§5: the **{scope['test_decidable']} label-decidable** holdout windows "
+        f"(of {scope['test_all']} total; the {scope['test_all'] - scope['test_decidable']} excluded ones straddle an alert→drowsy transition). "
+        f"Stress metric on **all** windows including transitions: "
+        f"F1 {scope['stress'].get('f1', float('nan')):.3f}, "
+        f"P {scope['stress'].get('precision', float('nan')):.3f}, "
+        f"R {scope['stress'].get('recall', float('nan')):.3f}, "
+        f"AUC {scope['stress'].get('roc_auc', float('nan')):.3f}.",
         f"- Confusion on the holdout: TN {ml['confusion']['tn']}, FP {ml['confusion']['fp']}, "
         f"FN {ml['confusion']['fn']}, TP {ml['confusion']['tp']}  →  see `results/confusion_matrix.png`.",
         f"- Best operating threshold from CV: {cv['best_threshold']['mean']:.2f} ± {cv['best_threshold']['std']:.2f} "
@@ -487,6 +500,13 @@ def main(argv: list[str] | None = None) -> int:
     thr = args.threshold if args.threshold is not None else float(metrics["holdout"].get("operating_threshold", 0.5))
 
     df_te, df_tr, hold_subjects = get_holdout(metrics, df)
+    # Match the trainer: primary figures use label-decidable windows only, the
+    # all-window (transition-included) stress figures come from metrics_summary.json.
+    n_all = len(df_te)
+    if "decidable" in df_te.columns:
+        df_te_dec = df_te[df_te["decidable"] == 1]
+        if len(df_te_dec) > 20:
+            df_te = df_te_dec
     y = df_te["label"].astype(int).to_numpy()
     X = df_te[list(FEATURES.names)]
     prob = model.predict_proba(X)[:, 1]
@@ -560,7 +580,10 @@ def main(argv: list[str] | None = None) -> int:
                              "threshold": thr, "holdout_subjects": list(hold_subjects)}
     Path(args.metrics).write_text(json.dumps(metrics, indent=2, default=str))
 
-    write_report(metrics, hold, per_class, cm, mb, pb, failures, thr)
+    write_report(metrics, hold,
+                 {"test_all": n_all, "test_decidable": len(df_te),
+                  "stress": metrics["holdout"].get("stress_metrics_all_windows") or {}},
+                 per_class, cm, mb, pb, failures, thr)
     print(f"\nreport -> {REPORT_PATH}\nfigures -> {outdir}")
     return 0
 

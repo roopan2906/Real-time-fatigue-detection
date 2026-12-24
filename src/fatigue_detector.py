@@ -81,6 +81,7 @@ class SessionState:
     tracker: TemporalFeatureTracker
     smoothed_score: float = float("nan")
     high_since: float | None = None
+    shut_since: float | None = None
     last_event_t: float = -1e9
     frames: int = 0
     started_at: float = field(default_factory=time.time)
@@ -253,8 +254,9 @@ class FatigueDetector:
         prev = st.smoothed_score
         st.smoothed_score = score if not np.isfinite(prev) else self.score_ema_alpha * score + (1 - self.score_ema_alpha) * prev
         band = self.band_for(st.smoothed_score)
+        band, trigger = self._apply_safety_net(st, feats, t, band)
 
-        event = self._update_episode(st, band, t, session_id, vec)
+        event = self._update_episode(st, band, t, session_id, vec, trigger=trigger)
         ms = elapsed * 1000.0
         self._latency.append(ms)
         return Detection(
@@ -270,8 +272,44 @@ class FatigueDetector:
             session_id=session_id,
         )
 
+    def _apply_safety_net(
+        self, st: SessionState, feats: FrameFeatures, t: float, band: str
+    ) -> tuple[str, Optional[str]]:
+        """Absolute-closure override of the learned band.
+
+        The model is person-relative on purpose (REAR), which is what lets it transfer
+        between drivers — and what makes it blind to a driver whose eyes have been shut
+        since the first frame, because there is no open-eye baseline to normalise by.
+        Raw EAR below the *physical* closure threshold for ``sustained_high_seconds`` is
+        unambiguous regardless of who the driver is, so the alarm layer overrides the
+        model there. The asymmetry is deliberate: a false alarm costs a stop, a missed
+        microsleep costs a crash.
+
+        Returns ``(band, trigger)`` where ``trigger`` is set when the override fired.
+        """
+        closed = bool(feats.face_detected) and np.isfinite(feats.ear) and feats.ear < SETTINGS.ear_closed_threshold
+        if not closed:
+            st.shut_since = None
+            return band, None
+        if st.shut_since is None:
+            st.shut_since = t
+        held = t - st.shut_since
+        if band == "high":
+            # the learned model already raised it: report the real reason
+            return band, None
+        if held >= self.sustained_high_seconds:
+            return "high", "absolute_closure"
+        return band, None
+
     def _update_episode(
-        self, st: SessionState, band: str, t: float, session_id: str, vec: np.ndarray
+        self,
+        st: SessionState,
+        band: str,
+        t: float,
+        session_id: str,
+        vec: np.ndarray,
+        *,
+        trigger: Optional[str] = None,
     ) -> Optional[dict[str, Any]]:
         """Sustained-high state machine -> returns an event dict when one fires."""
         high = band == "high"
@@ -280,7 +318,10 @@ class FatigueDetector:
                 st.high_since = t
             cooled = (t - st.last_event_t) >= SETTINGS.event_cooldown_seconds
             held = (t - st.high_since) >= self.sustained_high_seconds
-            if cooled and held:
+            # An alarm raised before the driver has been calibrated is a guess about a
+            # person we have not measured yet, so it stays suppressed; the UI still shows
+            # the band, and "calibrated" is part of the payload.
+            if cooled and held and st.tracker.calibrated:
                 st.last_event_t = t
                 feat = FEATURES.to_dict(vec)
                 event = {
@@ -291,7 +332,7 @@ class FatigueDetector:
                     "risk_band": band,
                     "sustained_seconds": round(t - st.high_since, 2),
                     "features": feat,
-                    "trigger": "sustained_high",
+                    "trigger": trigger or "sustained_high",
                 }
                 log.info("FATIGUE EVENT %s: score=%.2f held=%.1fs", session_id, event["risk_score"], event["sustained_seconds"])
                 if self.auto_webhook:
@@ -410,15 +451,17 @@ class FatigueDetector:
     # -- stats ------------------------------------------------------------- #
     @property
     def stats(self) -> dict[str, Any]:
-        lat = np.array(self._latency) if self._latency else np.array([np.nan])
+        # filter first: np.nanmean over an all-NaN slice warns and returns NaN, and a
+        # /health probe on a freshly started server hits exactly that empty case.
+        lat = np.asarray([v for v in self._latency if np.isfinite(v)], dtype=float)
         return {
             **self.extractor.stats,
             "model_loaded": self.model_loaded,
-            "mean_latency_ms": round(float(np.nanmean(lat)), 3),
-            "p95_latency_ms": round(float(np.nanpercentile(lat, 95)), 3),
-            "fps_estimate": round(1000.0 / float(np.nanmedian(lat)), 1) if self._latency else 0.0,
+            "mean_latency_ms": round(float(lat.mean()), 3) if lat.size else 0.0,
+            "p95_latency_ms": round(float(np.percentile(lat, 95)), 3) if lat.size else 0.0,
+            "fps_estimate": round(1000.0 / float(np.median(lat)), 1) if lat.size else 0.0,
             "sessions": len(self._sessions),
-            "risk_bands": {"low": self.risk_band_low, "medium": self.risk_band_high, "high": self.risk_band_high},
+            "risk_bands": {"low_lt": self.risk_band_low, "high_gte": self.risk_band_high},
         }
 
     def close(self) -> None:
