@@ -22,6 +22,10 @@ env/
 # ---- Data & model artifacts (regenerate with python src/train.py) ----
 data/videos/*
 !data/videos/.gitkeep
+!data/videos/demo_clip.mp4
+!data/videos/demo_clip_schedule.csv
+# portrait keyframes used by src/video_synth.py (small, kept for reproducibility)
+data/images/*.png
 data/raw/*
 !data/raw/.gitkeep
 models/*.pkl
